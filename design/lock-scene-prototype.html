@@ -1,0 +1,516 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Lock Scene</title>
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block;position:absolute;left:0;top:0}</style></head>
+<body><canvas id="bg"></canvas><canvas id="fg"></canvas>
+<script>
+// ================= helpers =================
+const W = 1512, H = 982;
+const Q = new URLSearchParams(location.search);
+const DPR = Number(Q.get('dpr') || 2);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = t => { t = clamp(t); return 1 - Math.pow(1 - t, 3); };
+const easeIO = t => { t = clamp(t); return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function hash(s) { let h = 2166136261; for (const ch of s) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+const FONT = '"Inter Display", Inter, system-ui, sans-serif';
+
+// ================= song (original demo lyrics + synthetic cover) =================
+const BEAT = 60 / 86;
+const LINE = BEAT * 8;
+const T0 = 0.4;
+const LYRICS = [
+  'we drew our names across the dark',
+  'and every light became a spark',
+  'the city hums beneath the glass',
+  'I hold the moment, let it pass',
+];
+const TINT = [255, 241, 222];   // star light, taken from the cover's brightest colour (the moon)
+
+function makeCover(size) {
+  // an original "moon over still water" cover, detailed enough to work full screen
+  const c = document.createElement('canvas'); c.width = c.height = size; const x = c.getContext('2d');
+  const s = size / 1000; x.scale(s, s);
+  const r = rng(77);
+  const sky = x.createLinearGradient(0, 0, 0, 600);
+  sky.addColorStop(0, '#040817'); sky.addColorStop(.5, '#0f2350'); sky.addColorStop(.85, '#2d5a86'); sky.addColorStop(1, '#5d86a6');
+  x.fillStyle = sky; x.fillRect(0, 0, 1000, 600);
+  for (let i = 0; i < 260; i++) { const a = r(); x.fillStyle = `rgba(235,240,255,${.15 + a * .6})`; x.fillRect(r() * 1000, r() * 520, a < .9 ? 1.2 : 2.2, a < .9 ? 1.2 : 2.2); }
+  const halo = x.createRadialGradient(730, 230, 60, 730, 230, 420);
+  halo.addColorStop(0, 'rgba(255,232,200,.55)'); halo.addColorStop(.4, 'rgba(255,214,170,.12)'); halo.addColorStop(1, 'rgba(255,214,170,0)');
+  x.fillStyle = halo; x.fillRect(0, 0, 1000, 620);
+  const moon = x.createRadialGradient(715, 218, 10, 730, 230, 74);
+  moon.addColorStop(0, '#fffaf0'); moon.addColorStop(.85, '#f6e3c6'); moon.addColorStop(1, '#e8cfae');
+  x.fillStyle = moon; x.beginPath(); x.arc(730, 230, 74, 0, 7); x.fill();
+  x.save(); x.beginPath(); x.arc(730, 230, 74, 0, 7); x.clip(); x.filter = 'blur(6px)';
+  for (let i = 0; i < 7; i++) { x.fillStyle = `rgba(190,170,150,${.05 + r() * .05})`; x.beginPath(); x.arc(680 + r() * 100, 180 + r() * 100, 8 + r() * 16, 0, 7); x.fill(); }
+  x.restore();
+  x.save(); x.filter = 'blur(10px)';
+  for (let i = 0; i < 5; i++) { x.fillStyle = `rgba(150,170,210,${.12 + r() * .1})`; x.beginPath(); x.ellipse(r() * 1000, 340 + r() * 200, 180 + r() * 220, 8 + r() * 10, 0, 0, 7); x.fill(); }
+  x.restore();
+  // two layers of hills
+  const hills = (y0, amp, col, seed) => { const q = rng(seed); x.fillStyle = col; x.beginPath(); x.moveTo(0, 620);
+    for (let i = 0; i <= 1000; i += 8) x.lineTo(i, y0 - Math.max(0, Math.sin(i / 140 + seed) * amp + Math.sin(i / 37 + seed * 2) * amp * .25) - q() * 2);
+    x.lineTo(1000, 620); x.fill(); };
+  hills(600, 60, '#0d1d36', 3); hills(612, 34, '#040a16', 8);
+  // water
+  const wat = x.createLinearGradient(0, 612, 0, 1000);
+  wat.addColorStop(0, '#13304f'); wat.addColorStop(.4, '#081629'); wat.addColorStop(1, '#02060d');
+  x.fillStyle = wat; x.fillRect(0, 612, 1000, 388);
+  x.save(); x.filter = 'blur(2.5px)';
+  for (let i = 0; i < 70; i++) {
+    const y = 616 + i * 5.2 + i * i * .02, w = 30 + i * 4 + r() * 50;
+    x.fillStyle = `rgba(255,234,204,${(.5 - i * .0065) * (.35 + r() * .65)})`;
+    x.fillRect(730 - w / 2 + (r() - .5) * 30, y, w, 1.6 + i * .03);
+  }
+  x.restore();
+  for (let i = 0; i < 90; i++) { x.fillStyle = `rgba(160,190,230,${.05 + r() * .08})`; x.fillRect(r() * 1000, 620 + r() * 380, 20 + r() * 80, 1); }
+  const id = x.getImageData(0, 0, 1000 * s, 1000 * s);
+  for (let i = 0; i < id.data.length; i += 4) { const n = (r() - .5) * 10; id.data[i] += n; id.data[i + 1] += n; id.data[i + 2] += n; }
+  x.putImageData(id, 0, 0);
+  return c;
+}
+const COVER = makeCover(1024);
+
+// ================= backdrop: the album cover, full screen, under moving water (WebGL) =================
+const bg = document.getElementById('bg');
+bg.width = W; bg.height = H; bg.style.width = W + 'px'; bg.style.height = H + 'px';
+const gl = bg.getContext('webgl', { preserveDrawingBuffer: true, antialias: false });
+const VS = `attribute vec2 a; varying vec2 v; void main(){ v = a*.5+.5; gl_Position = vec4(a,0.,1.); }`;
+const FS = `
+precision highp float;
+varying vec2 v;
+uniform sampler2D uSharp, uSoft;
+uniform vec2 uRes;
+uniform float uT, uKick, uFocus, uMode;
+uniform vec4 uRip[8];       // x, y (px), start time, strength
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+vec3 cover(vec2 q, float sharpMix){ return mix(texture2D(uSoft, q).rgb, texture2D(uSharp, q).rgb, sharpMix); }
+void main(){
+  vec2 p = vec2(v.x, 1.0 - v.y) * uRes;
+  vec2 disp = vec2(0.);
+  float crest = 0.;
+  for (int i = 0; i < 8; i++) {
+    vec4 r = uRip[i];
+    float age = uT - r.z;
+    if (age < 0.0 || age > 6.0 || r.w <= 0.0) continue;
+    vec2 d = p - r.xy; float dist = length(d) + 1e-3;
+    float x = dist - age * 210.0;
+    float env = exp(-x * x / (2.0 * 110.0 * 110.0)) * exp(-age * .8) * r.w * smoothstep(0.0, 40.0, dist);
+    float ph = x * .055;
+    disp += d / dist * sin(ph) * env * 16.0;
+    crest += pow(max(0.0, cos(ph)), 6.0) * env;
+  }
+  float t = uT;
+  // calm liquid drift
+  disp += vec2(sin(p.y * .010 + t * .5) + .5 * sin(p.y * .027 - t * .33 + p.x * .004),
+               .6 * cos(p.x * .008 + t * .4) + .35 * sin(p.x * .019 + p.y * .006 - t * .27)) * 3.5;
+
+  // the cover fills the screen; it breathes a little on the kick
+  float S = uRes.x * 1.04 * (1.0 + .006 * uKick);
+  vec2 c0 = uRes * vec2(.5, .5) + vec2(sin(t * .05) * 14.0, cos(t * .043) * 10.0);
+  vec2 q = (p + disp - c0) / S + .5;
+  vec2 ca = disp / S * .12;                                   // a hint of prism on the ripples
+  float sm = .82;
+  vec3 col = vec3(cover(q + ca, sm).r, cover(q, sm).g, cover(q - ca, sm).b);
+
+  // grade: rich but calm, so white stars and the clock stay readable
+  col = pow(col, vec3(1.12)) * (.86 + .05 * uKick);
+  col = col / (1.0 + col * .55) * 1.25;                        // soften highlights (the moon) so they never glare
+  col += vec3(1.0, .95, .88) * crest * .06;                    // light on the ripple crests
+  float band = exp(-pow((v.y - .42) / .2, 2.0));               // soft shade where the stars live
+  col *= 1.0 - .34 * band * uFocus;
+  col *= 1.0 - .28 * smoothstep(.72, 1.0, v.y);                // and under the clock
+  vec2 vv = (v - .5) * vec2(1.2, 1.0);
+  col *= smoothstep(1.05, .35, length(vv));                    // gentle vignette
+  col += (hash(p + fract(t) * 91.0) - .5) * .016;              // film grain
+
+  // ---- lighting options ----
+  vec2 sv = v; sv.y = 1.0 - sv.y; float asp = uRes.x / uRes.y;
+  if (uMode > 0.5 && uMode < 1.5) {            // A: aurora — the cover melted into a slow colour field
+    vec2 w = sv - .5; float r = length(w); float an = atan(w.y, w.x) + .6 * sin(t * .12 + r * 3.0);
+    vec3 fieldC = texture2D(uSoft, .5 + vec2(cos(an), sin(an)) * r * .55 + .08 * vec2(sin(t*.1), cos(t*.13))).rgb;
+    col = mix(col, pow(fieldC, vec3(1.1)) * .9, .72);
+    float cur = exp(-pow((sv.y - .22 - .05 * sin(sv.x * 5.0 + t * .4)) / .09, 2.0));
+    col += texture2D(uSoft, vec2(sv.x, .3)).rgb * cur * .35;
+  } else if (uMode > 1.5 && uMode < 2.5) {     // B: bokeh — soft out-of-focus lights in the cover's colours
+    for (int i = 0; i < 14; i++) {
+      float fi = float(i);
+      vec2 c = vec2(fract(sin(fi * 12.9) * 43.7 + t * .006 * (1.0 + fract(fi * .37))), fract(sin(fi * 78.2) * 13.1) * .9 + .05);
+      float rad = (.035 + .06 * fract(fi * .618)) ;
+      float d = length((sv - c) * vec2(asp, 1.0));
+      float disc = smoothstep(rad, rad * .82, d) * (.55 + .45 * smoothstep(rad * .6, rad * .95, d));
+      vec3 bc = texture2D(uSharp, c).rgb * 1.6 + .08;
+      col += bc * disc * (.10 + .05 * sin(t * .7 + fi));
+    }
+  } else if (uMode > 2.5 && uMode < 3.5) {     // C: caustics — light dancing like a pool floor
+    vec2 pp = mod(sv * vec2(asp, 1.0) * 6.28 * 1.1, 6.28) - 250.0; vec2 ii = pp; float c = 1.0; float inten = .005;
+    for (int n = 0; n < 5; n++) { float tt = t * .22 * (1.0 - (3.5 / float(n + 1)));
+      ii = pp + vec2(cos(tt - ii.x) + sin(tt + ii.y), sin(tt - ii.y) + cos(tt + ii.x));
+      c += 1.0 / length(vec2(pp.x / (sin(ii.x + tt) / inten), pp.y / (cos(ii.y + tt) / inten))); }
+    c /= 5.0; c = 1.17 - pow(c, 1.4); float caus = pow(abs(c), 8.0);
+    col += vec3(.85, .93, 1.0) * caus * .16 * smoothstep(.2, .9, sv.y + .25);
+  } else if (uMode > 3.5) {                    // D: light rays falling from the brightest part of the cover
+    vec2 src = vec2(.72, -.08); vec2 d = (sv - src) * vec2(asp, 1.0); float a = atan(d.x, d.y);
+    float rays = .5 + .5 * sin(a * 23.0 + t * .3) * sin(a * 37.0 - t * .21) ;
+    rays = pow(rays, 3.0) * exp(-length(d) * 1.1);
+    col += vec3(1.0, .93, .82) * rays * .28 + vec3(1.0,.9,.8) * exp(-length(d) * 2.2) * .08;
+  }
+  gl_FragColor = vec4(max(col, 0.0), 1.0);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s); return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog); gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+const aLoc = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(aLoc); gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
+function tex(unit, img) {
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  for (const [k, val] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, val);
+}
+function blurred(src, px) { const c = document.createElement('canvas'); c.width = c.height = src.width; const x = c.getContext('2d'); x.filter = `blur(${px}px)`; x.drawImage(src, 0, 0); return c; }
+tex(0, blurred(COVER, 1.2)); tex(1, blurred(COVER, 9));
+const U = n => gl.getUniformLocation(prog, n);
+gl.uniform1i(U('uSharp'), 0); gl.uniform1i(U('uSoft'), 1);
+gl.uniform2f(U('uRes'), W, H);
+
+// ================= foreground canvas =================
+const fg = document.getElementById('fg');
+fg.width = W * DPR; fg.height = H * DPR; fg.style.width = W + 'px'; fg.style.height = H + 'px';
+const g = fg.getContext('2d'); g.scale(DPR, DPR);
+
+// ================= constellation layout =================
+function segX(a, b, c, d) {
+  const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
+  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
+}
+function walk(n, r) {
+  const pts = [{ x: 0, y: 0 }];
+  let ang = (r() - .5) * 1.4;
+  for (let k = 1; k < n; k++) {
+    let ok = null;
+    for (let tries = 0; tries < 30 && !ok; tries++) {
+      let turn = (r() - .5) * 1.3;
+      if (r() < .3) turn += (r() < .5 ? -1 : 1) * (1.4 + r() * .9);
+      const a = ang + turn, len = .8 + r() * 1.1;
+      const p = { x: pts[k - 1].x + Math.cos(a) * len, y: pts[k - 1].y + Math.sin(a) * len };
+      if (pts.every(o => Math.hypot(o.x - p.x, o.y - p.y) > .75)) { ok = p; ang = a; }
+    }
+    pts.push(ok || { x: pts[k - 1].x + 1, y: pts[k - 1].y });
+  }
+  return pts;
+}
+const LAYOUT_CACHE = {};
+function layout(text, seed) {
+  const key = text + seed; if (LAYOUT_CACHE[key]) return LAYOUT_CACHE[key];
+  const words = text.split(' '), n = words.length, r = rng(seed);
+  const RW = W * .6, RH = H * .34;
+  let best = null, bestS = -1e9;
+  for (let c = 0; c < 40; c++) {
+    let pts = walk(n, r);
+    const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+    const w = Math.max(...xs) - Math.min(...xs) || 1, h = Math.max(...ys) - Math.min(...ys) || 1;
+    const sc = Math.min(RW / w, RH / h);
+    const mx = (Math.max(...xs) + Math.min(...xs)) / 2, my = (Math.max(...ys) + Math.min(...ys)) / 2;
+    pts = pts.map(p => ({ x: (p.x - mx) * sc, y: (p.y - my) * sc }));
+    let cross = 0;
+    for (let i = 0; i < n - 1; i++) for (let j = i + 2; j < n - 1; j++) if (segX(pts[i], pts[i + 1], pts[j], pts[j + 1])) cross++;
+    let minD = 1e9; for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) minD = Math.min(minD, Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y));
+    const fill = (w * sc) * (h * sc) / (RW * RH);
+    const score = Math.min(minD, 170) / 170 + fill * .8 - (cross > 1 ? 2 : cross * .15);
+    if (score > bestS) { bestS = score; best = pts; }
+  }
+  // star "magnitudes": long words and the last word of the line shine brightest
+  const mags = words.map((w, k) => clamp(.7 + w.length * .06 + (k === n - 1 ? .35 : 0) + (r() - .5) * .2, .7, 1.4));
+  // faint unnamed stars around the figure, like a real star chart
+  const field = [];
+  const xs = best.map(p => p.x), ys = best.map(p => p.y);
+  const bx = [Math.min(...xs) - 90, Math.max(...xs) + 90], by = [Math.min(...ys) - 70, Math.max(...ys) + 70];
+  for (let i = 0; i < 40 && field.length < 14; i++) {
+    const p = { x: lerp(bx[0], bx[1], r()), y: lerp(by[0], by[1], r()), s: .5 + r() * .9, ph: r() * 6.28 };
+    if (best.every(q => Math.hypot(q.x - p.x, q.y - p.y) > 55 && Math.hypot(q.x - p.x, q.y + 24 - p.y) > 40)) field.push(p);
+  }
+  // each star breaks into a little dust when the line leaves
+  const dust = best.map(() => Array.from({ length: 7 }, () => ({ a: -Math.PI / 2 + (r() - .5) * 2.4, v: 10 + r() * 34, s: .5 + r() * 1.1, l: 1.2 + r() * 1.4 })));
+  return (LAYOUT_CACHE[key] = { words, pts: best, mags, field, dust });
+}
+
+// ================= drawing primitives =================
+function sparkle(x, y, r, a) {
+  if (a <= 0) return;
+  const p = r * .13;
+  g.fillStyle = `rgba(255,255,255,${a})`;
+  g.beginPath();
+  g.moveTo(x, y - r);
+  g.quadraticCurveTo(x + p, y - p, x + r, y);
+  g.quadraticCurveTo(x + p, y + p, x, y + r);
+  g.quadraticCurveTo(x - p, y + p, x - r, y);
+  g.quadraticCurveTo(x - p, y - p, x, y - r);
+  g.fill();
+}
+function glow(x, y, r, a, col = TINT) {
+  if (a <= 0 || r <= 0) return;
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, rgba(col, a)); gr.addColorStop(.25, rgba(col, a * .32)); gr.addColorStop(1, rgba(col, 0));
+  g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+}
+function spikes(x, y, len, a) {   // thin diffraction spikes, like a bright star through a lens
+  if (a <= .01 || len < 2) return;
+  for (const [dx, dy, l, w] of [[1, 0, len, 1], [0, 1, len, 1], [.707, .707, len * .38, .7], [.707, -.707, len * .38, .7]]) {
+    const gr = g.createLinearGradient(x - dx * l, y - dy * l, x + dx * l, y + dy * l);
+    gr.addColorStop(0, rgba(TINT, 0)); gr.addColorStop(.5, rgba(TINT, a)); gr.addColorStop(1, rgba(TINT, 0));
+    g.strokeStyle = gr; g.lineWidth = w;
+    g.beginPath(); g.moveTo(x - dx * l, y - dy * l); g.lineTo(x + dx * l, y + dy * l); g.stroke();
+  }
+}
+const SKY = (() => { const r = rng(21); return Array.from({ length: 90 }, () => ({ x: r() * W, y: r() * H, s: .5 + r() * .9, p: r() * 6.28, f: .3 + r() * 1.2 })); })();
+
+// ================= timing =================
+function beatEnergy(t) { const ph = ((t - T0) / BEAT) % 1; return ph < 0 ? 0 : Math.exp(-ph * 6); }
+function lineAt(t) {
+  const idx = Math.floor((t - T0) / LINE);
+  if (idx < 0) return null;
+  const text = LYRICS[idx % LYRICS.length], start = T0 + idx * LINE;
+  const L = layout(text, hash(text) + idx * 7);
+  const times = L.words.map((_, k) => start + .55 + k * BEAT * .75);
+  return { idx, text, start, local: t - start, times, ...L };
+}
+const CX = W / 2, CY = H * .585;
+const EXIT = .9;
+
+// ================= scene =================
+function drawBackdrop(t) {
+  const rip = new Float32Array(32);
+  let n = 0;
+  for (const back of [0, 1]) {
+    const L = lineAt(t - back * LINE); if (!L) continue;
+    for (let k = L.times.length - 1; k >= 0 && n < 8; k--) {
+      if (L.times[k] > t || t - L.times[k] > 6) continue;
+      rip.set([CX + L.pts[k].x, CY + L.pts[k].y, L.times[k], k === L.times.length - 1 ? 1.5 : .9], n * 4); n++;
+    }
+  }
+  gl.uniform4fv(U('uRip'), rip);
+  gl.uniform1f(U('uT'), t);
+  gl.uniform1f(U('uKick'), beatEnergy(t));
+  gl.uniform1f(U('uFocus'), clamp((t - T0) / 1.2));
+  gl.uniform1f(U('uMode'), Number(Q.get('mode') || 0));
+  gl.viewport(0, 0, W, H);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+function drawSky(t) {
+  for (const d of SKY) {
+    const a = .06 + .16 * (.5 + .5 * Math.sin(t * d.f + d.p));
+    g.fillStyle = `rgba(240,244,255,${a})`;
+    g.fillRect((d.x + t * 2 * d.s) % W, d.y, d.s, d.s);
+  }
+}
+
+// One lyric line as a constellation. `ghost` is 0 while it is the live line, and rises to 1
+// as it becomes a faint memory that drifts up and away while the next line is sung.
+function drawLine(L, t, ghost) {
+  const { words, times, mags, field, dust } = L, n = words.length;
+  const local = t - L.start;
+  let cur = -1; if (!ghost) for (let k = 0; k < n; k++) if (times[k] <= t) cur = k;
+
+  const enter = ease(local / .9);
+  const ex = easeIO(clamp((local - (LINE - EXIT)) / EXIT));            // 0 -> 1 as the line leaves
+  const gq = clamp((local - LINE) / (LINE * .85));                      // ghost fade, 0 -> 1
+  const starA = enter * lerp(1, .3, ex) * (1 - ease(gq));
+  const lineA = enter * lerp(1, .12, ex) * (1 - ease(gq));
+  const textA = enter * (1 - ex);
+  if (starA <= .005) return;
+  const rise = 18 * ex + 34 * gq;
+  const zoom = 1 + (1 - enter) * .04 - .05 * gq;
+  const P = L.pts.map(p => ({ x: CX + p.x * zoom, y: CY + p.y * zoom - rise }));
+  const e = ghost ? 0 : beatEnergy(t);
+
+  g.save();
+  g.lineCap = 'round';
+
+  // field stars
+  for (const f of field) {
+    const a = (.25 + .2 * Math.sin(t * 1.3 + f.ph)) * starA * ease((local - .3) / 1.2);
+    g.fillStyle = `rgba(255,248,236,${a})`;
+    g.beginPath(); g.arc(CX + f.x * zoom, CY + f.y * zoom - rise, f.s, 0, 7); g.fill();
+  }
+
+  // edges: stop short of each star like a printed star chart; sketched faintly, then drawn in light
+  for (let k = 1; k < n; k++) {
+    const a = P[k - 1], b = P[k];
+    const len = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / len, uy = (b.y - a.y) / len, gap = 11;
+    const ax = a.x + ux * gap, ay = a.y + uy * gap, bx2 = b.x - ux * gap, by2 = b.y - uy * gap;
+    const sk = ease((local - .05 - k * .07) / .8);
+    g.strokeStyle = `rgba(255,255,255,${.16 * sk * lineA})`; g.lineWidth = .7;
+    g.setLineDash([2, 5]);
+    g.beginPath(); g.moveTo(ax, ay); g.lineTo(lerp(ax, bx2, sk), lerp(ay, by2, sk)); g.stroke();
+    g.setLineDash([]);
+    const pr = ease((t - times[k] + .34) / .34);
+    if (pr > 0) {
+      const hx = lerp(ax, bx2, pr), hy = lerp(ay, by2, pr);
+      g.strokeStyle = `rgba(255,250,240,${.62 * lineA})`; g.lineWidth = .9;
+      g.beginPath(); g.moveTo(ax, ay); g.lineTo(hx, hy); g.stroke();
+      if (pr < 1) { // a bright comet head with a short tail
+        const tl = Math.min(60, len * pr);
+        const gr = g.createLinearGradient(hx - ux * tl, hy - uy * tl, hx, hy);
+        gr.addColorStop(0, rgba(TINT, 0)); gr.addColorStop(1, rgba(TINT, .95 * lineA));
+        g.strokeStyle = gr; g.lineWidth = 1.8;
+        g.beginPath(); g.moveTo(hx - ux * tl, hy - uy * tl); g.lineTo(hx, hy); g.stroke();
+        glow(hx, hy, 14, .9 * lineA);
+      }
+    }
+  }
+
+  // stars
+  for (let k = 0; k < n; k++) {
+    const p = P[k], m = mags[k];
+    const pop = ease((local - .1 - k * .08) / .6);
+    const lit = clamp((t - times[k]) / .12);
+    const since = t - times[k];
+    const isCur = k === cur;
+    const flare = since >= 0 ? Math.exp(-since * 3.2) : 0;
+    const tw = .82 + .18 * Math.sin(t * 2.1 + k * 1.9);
+    const A = pop * starA * tw;
+    const r = (2.2 * m + 2.2 * lit + 5 * flare + (isCur ? 1.4 + 2 * e : 0)) * pop;
+
+    glow(p.x, p.y, (12 + 34 * flare + (isCur ? 20 + 10 * e : 0) + 8 * m * lit) * pop, (.1 + .22 * lit + .4 * flare) * A);
+    spikes(p.x, p.y, (8 * m * lit + 40 * flare + (isCur ? 22 + 8 * e : 0)) * pop, (.25 * lit + .5 * flare) * A);
+    sparkle(p.x, p.y, r * 2, (.45 + .55 * lit) * A);
+    g.fillStyle = `rgba(255,255,255,${(.75 + .25 * lit) * A})`;
+    g.beginPath(); g.arc(p.x, p.y, Math.max(.8, r * .26), 0, 7); g.fill();
+
+    if (!ghost && since >= 0 && since < 1.3) {   // one ring as the word lands
+      const q = since / 1.3;
+      g.strokeStyle = rgba(TINT, .4 * (1 - q) * (1 - q) * textA); g.lineWidth = 1;
+      g.beginPath(); g.arc(p.x, p.y, 9 + 52 * ease(q), 0, 7); g.stroke();
+    }
+    if (isCur) {
+      g.strokeStyle = `rgba(255,255,255,${.22 * lit * textA})`; g.lineWidth = .8;
+      g.beginPath(); g.arc(p.x, p.y, 15 + 2.5 * e, 0, 7); g.stroke();
+    }
+
+    // names, small
+    const bigA = ghost ? 0 : bigAlpha(k, cur, t, times);
+    const la = (.38 + .4 * lit) * pop * (1 - bigA) * textA;
+    if (la > .01) {
+      g.save();
+      g.font = `500 12.5px ${FONT}`; g.letterSpacing = '0.5px'; g.textAlign = 'center';
+      g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 8;
+      g.fillStyle = `rgba(255,255,255,${la})`;
+      g.fillText(clean(words[k]), p.x, p.y + 25);
+      g.restore();
+    }
+
+    // dust drifting off each star as the line leaves
+    const age = local - (LINE - EXIT);
+    if (age > 0) for (const d of dust[k]) {
+      const q = age / d.l; if (q >= 1) continue;
+      const dx = Math.cos(d.a) * d.v * age, dy = Math.sin(d.a) * d.v * age - 6 * age * age;
+      g.fillStyle = rgba(TINT, .7 * (1 - q) * Math.min(1, age * 4));
+      g.beginPath(); g.arc(p.x + dx, p.y + dy, d.s * (1 - q * .5), 0, 7); g.fill();
+    }
+  }
+
+  // the word being sung: big, bold, letters arriving one after another
+  if (!ghost) for (let k = Math.max(0, cur - 1); k <= cur; k++) {
+    const a = bigAlpha(k, cur, t, times) * textA; if (a <= .01) continue;
+    const p = P[k], leaving = k < cur;
+    const word = clean(words[k]);
+    g.save();
+    g.font = `600 ${72 * (1 + .02 * e * !leaving)}px ${FONT}`;
+    g.letterSpacing = '-1.5px';
+    g.textAlign = 'left';
+    const total = g.measureText(word).width, half = total / 2;
+    const cx = clamp(p.x, half + 70, W - half - 70);
+    const by = bigY(P, k, cx, half) - (leaving ? (1 - a) * 14 : 0);
+    g.shadowColor = `rgba(255,240,220,${.35 * a})`; g.shadowBlur = 30;
+    for (let i = 0; i < word.length; i++) {
+      const li = leaving ? 1 : ease((t - times[k] - i * .035) / .38);
+      if (li <= .01) continue;
+      const x0 = cx - half + g.measureText(word.slice(0, i)).width;
+      g.filter = `blur(${(1 - li) * 10 + (leaving ? (1 - a) * 8 : 0)}px)`;
+      g.fillStyle = `rgba(255,255,255,${a * li})`;
+      g.fillText(word[i], x0, by + (1 - li) * 18);
+    }
+    g.restore();
+  }
+  g.restore();
+}
+function drawConstellations(t) {
+  const prev = lineAt(t - LINE), cur = lineAt(t);
+  if (prev) drawLine(prev, t, 1);
+  if (cur) drawLine(cur, t, 0);
+}
+const clean = w => w.toLowerCase().replace(/[.,!?]$/, '');
+function bigAlpha(k, cur, t, times) {
+  if (k === cur) return 1;
+  if (k === cur - 1) return 1 - ease((t - times[cur]) / .3);
+  return 0;
+}
+// put the big word above its star unless that would sit on a line, then try below
+function bigY(P, k, x, half) {
+  const cands = [P[k].y - 38, P[k].y + 86];
+  let best = cands[0], bestS = 1e9;
+  cands.forEach((by, ci) => {
+    const r = { l: x - half - 10, r: x + half + 10, t: by - 58, b: by + 14 };
+    let hits = 0;
+    for (let i = 1; i < P.length; i++) for (let s = 0; s <= 24; s++) {
+      const px = lerp(P[i - 1].x, P[i].x, s / 24), py = lerp(P[i - 1].y, P[i].y, s / 24);
+      if (px > r.l && px < r.r && py > r.t && py < r.b) hits++;
+    }
+    for (let i = 0; i < P.length; i++) if (i !== k && P[i].x > r.l && P[i].x < r.r && P[i].y > r.t && P[i].y < r.b + 20) hits += 6;
+    const sc = hits + ci * .5 + (r.t < 240 ? 50 : 0) + (r.b > H - 130 ? 50 : 0);
+    if (sc < bestS) { bestS = sc; best = by; }
+  });
+  return best;
+}
+
+function drawChrome(t) {
+  // what macOS itself draws on the lock screen (shown for context, not part of the app)
+  g.save();
+  g.textAlign = 'center'; g.letterSpacing = '0px';
+  g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 20;
+  g.fillStyle = 'rgba(255,255,255,.82)'; g.font = `500 20px ${FONT}`;
+  g.fillText('Wednesday 25 November', W / 2, 112);
+  g.fillStyle = 'rgba(255,255,255,.9)'; g.font = `600 104px ${FONT}`; g.letterSpacing = '-2px';
+  g.fillText('9:41', W / 2, 212);
+  g.restore();
+  g.fillStyle = 'rgba(255,255,255,.16)';
+  g.beginPath(); g.roundRect(W / 2 - 90, H - 112, 180, 30, 15); g.fill();
+  g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,.55)'; g.font = `500 13px ${FONT}`;
+  g.fillText('Enter Password', W / 2, H - 92);
+  const nw = 186, nh = 32, nx = (W - nw) / 2;
+  g.fillStyle = '#000';
+  g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, nh - 10); g.quadraticCurveTo(nx, nh, nx + 10, nh); g.lineTo(nx + nw - 10, nh); g.quadraticCurveTo(nx + nw, nh, nx + nw, nh - 10); g.lineTo(nx + nw, 0); g.fill();
+
+  // Cantica's one small piece of UI: what's playing
+  const bx = 40, by = H - 80, s = 42;
+  g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 14;
+  g.beginPath(); g.roundRect(bx, by, s, s, 9); g.fillStyle = '#000'; g.fill(); g.restore();
+  g.save(); g.beginPath(); g.roundRect(bx, by, s, s, 9); g.clip(); g.drawImage(COVER, bx, by, s, s); g.restore();
+  g.strokeStyle = 'rgba(255,255,255,.14)'; g.lineWidth = 1; g.beginPath(); g.roundRect(bx + .5, by + .5, s - 1, s - 1, 9); g.stroke();
+  g.save(); g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 8;
+  g.textAlign = 'left';
+  g.font = `600 14px ${FONT}`; g.fillStyle = 'rgba(255,255,255,.88)'; g.fillText('Still Water', bx + s + 12, by + 17);
+  g.font = `500 13px ${FONT}`; g.fillStyle = 'rgba(255,255,255,.55)'; g.fillText('Night Atlas', bx + s + 12, by + 35);
+  g.restore();
+}
+
+window.renderAt = function (t) {
+  drawBackdrop(t);
+  g.save(); g.clearRect(0, 0, W, H);
+  drawSky(t);
+  drawConstellations(t);
+  drawChrome(t);
+  g.restore();
+};
+document.fonts.ready.then(() => {
+  window.READY = true;
+  const qt = Q.get('t');
+  if (qt) renderAt(Number(qt));
+  else if (!Q.has('still')) { const s = performance.now(); (function loop() { renderAt((performance.now() - s) / 1000); requestAnimationFrame(loop); })(); }
+});
+</script></body></html>

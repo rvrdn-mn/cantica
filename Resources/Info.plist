@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Cantica</string>
+    <key>CFBundleDisplayName</key>
+    <string>Cantica</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.rvrdn.cantica</string>
+    <key>CFBundleExecutable</key>
+    <string>Cantica</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>100</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.2</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.rvrdn.cantica</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>cantica</string>
+            </array>
+        </dict>
+    </array>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.music</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>© 2026 rvrdn-mn</string>
+    <key>SpotifyClientID</key>
+    <string></string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Cantica listens to what your Mac is playing so the edge light can move with the music. Audio never leaves your Mac.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Cantica asks Spotify or Music which song is playing so lyrics stay in sync, and lets you control playback from the notch. If you turn on YouTube detection, it also reads your browser's tab titles to find the song.</string>
+</dict>
+</plist>
