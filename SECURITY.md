@@ -1,14 +1,5 @@
 # Security Policy
 
-## Supported versions
-
-Only the latest release gets security fixes. Please update before reporting.
-
-| Version | Supported |
-| --- | --- |
-| 1.0.x (latest) | ✅ |
-| Older | ❌ |
-
 ## Reporting a vulnerability
 
 Please **don't open a public issue** for security problems. Report privately through
